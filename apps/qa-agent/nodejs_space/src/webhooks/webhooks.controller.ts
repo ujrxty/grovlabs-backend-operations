@@ -25,6 +25,8 @@ export class WebhooksController {
   private readonly liveAlerted = new Map<string, number>();
   /** Calls we already sent the "billable but barely" alert for. */
   private readonly nearBufferAlerted = new Map<string, number>();
+  /** Near-buffer calls waiting for their recording before alerting. */
+  private readonly nearBufferPending = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** True the first time a key is seen within 24h (and records it); prunes old keys. */
   private firstTime(seen: Map<string, number>, key: string): boolean {
@@ -190,8 +192,21 @@ export class WebhooksController {
       }
 
       // "Billable but barely": converted calls that ended just past the buyer's buffer.
-      if (isConverted && this.firstTime(this.nearBufferAlerted, String(callId))) {
-        this.alertNearBuffer(payload).catch((err) => this.logger.warn(`Near-buffer alert failed: ${err.message}`));
+      // The alert explains the ending from the transcript, so wait for the recording: CallGrid sends
+      // CALL_ENDED first and RECORDING_COMPLETED later. If no recording arrives in 10 minutes, alert without a reason.
+      if (isConverted && this.isNearBuffer(payload)) {
+        const key = String(callId);
+        const send = (p: any) => {
+          const pending = this.nearBufferPending.get(key);
+          if (pending) { clearTimeout(pending); this.nearBufferPending.delete(key); }
+          if (this.firstTime(this.nearBufferAlerted, key)) {
+            this.alertNearBuffer(p).catch((err) => this.logger.warn(`Near-buffer alert failed: ${err.message}`));
+          }
+        };
+        if (hasRecording) send(payload);
+        else if (!this.nearBufferAlerted.has(key) && !this.nearBufferPending.has(key)) {
+          this.nearBufferPending.set(key, setTimeout(() => send(payload), 10 * 60_000));
+        }
       }
 
       return {
@@ -272,11 +287,27 @@ export class WebhooksController {
    * (agent dropped the caller right after the buffer), amber when the caller did.
    * Only CallGrid payloads carry the buffer and who hung up, so TrackDrive calls are skipped.
    */
-  private async alertNearBuffer(payload: any): Promise<void> {
+  private isNearBuffer(payload: any): boolean {
     const buffer = Number(payload.billable_duration) || 0;
     const talk = Number(payload.answered_duration) || Number(payload.total_duration) || 0;
     const window = Number(process.env.NEAR_BUFFER_SECONDS || 20);
-    if (!buffer || !talk || talk < buffer || talk - buffer > window) return;
+    return !!buffer && !!talk && talk >= buffer && talk - buffer <= window;
+  }
+
+  private async alertNearBuffer(payload: any): Promise<void> {
+    if (!this.isNearBuffer(payload)) return;
+    const buffer = Number(payload.billable_duration) || 0;
+    const talk = Number(payload.answered_duration) || Number(payload.total_duration) || 0;
+
+    // Why it ended: read the transcript. Alert anyway if transcription fails.
+    let why: { reason: string; what_happened: string; caller_intent: string; dispute_risk: string } | null = null;
+    if (payload.recording_url) {
+      try {
+        why = await this.nonConversionQa.explainNearBuffer(payload);
+      } catch (err: any) {
+        this.logger.warn(`Near-buffer transcript failed for ${payload.id}: ${err.message}`);
+      }
+    }
 
     const endedBy = String(payload.ended_by || '');
     const buyerHungUp = endedBy === 'callee';
@@ -301,6 +332,14 @@ export class WebhooksController {
             { name: 'Buyer', value: payload.buyer || 'Unknown', inline: true },
             { name: 'Publisher', value: payload.traffic_source || 'Unknown', inline: true },
             { name: 'Caller', value: fmtPhone(payload.caller_number), inline: true },
+            ...(why ? [
+              { name: 'Reason', value: why.reason, inline: true },
+              { name: 'Caller intent', value: why.caller_intent, inline: true },
+              { name: 'Dispute risk', value: why.dispute_risk, inline: true },
+              { name: 'What happened', value: why.what_happened || '-', inline: false },
+            ] : [
+              { name: 'Reason', value: payload.recording_url ? 'Transcript failed' : 'No recording', inline: false },
+            ]),
             { name: 'Call ID', value: String(payload.id), inline: false },
           ],
           footer: { text: 'GrovLabs near-buffer watch' },
@@ -311,7 +350,7 @@ export class WebhooksController {
 
     await this.ntfy.sendNotification({
       title,
-      message: `${talk}s vs ${buffer}s buffer (+${over}s), ${who}\n${payload.traffic_source || '?'} -> ${payload.buyer || '?'}\n${fmtPhone(payload.caller_number)} | ${money}`,
+      message: `${talk}s vs ${buffer}s buffer (+${over}s), ${who}\n${why ? `Why: ${why.reason} (dispute risk ${why.dispute_risk})\n` : ''}${payload.traffic_source || '?'} -> ${payload.buyer || '?'}\n${fmtPhone(payload.caller_number)} | ${money}`,
       priority: buyerHungUp ? 'high' : 'default',
       tags: [buyerHungUp ? 'rotating_light' : 'hourglass'],
     });

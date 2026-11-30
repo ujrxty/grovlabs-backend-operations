@@ -204,6 +204,36 @@ export class NonConversionQaService {
     };
   }
 
+  /**
+   * Why did a billable call end right after the buyer's buffer? Transcribes the recording and
+   * reads the conversation, with most weight on how it ended. Used by the near-buffer alert.
+   */
+  async explainNearBuffer(call: any): Promise<{ reason: string; what_happened: string; caller_intent: string; dispute_risk: string }> {
+    const apiKey = this.config.get<string>('OPENAI_API_KEY', '');
+    const tx = await transcribeDetailed(await this.downloadRecording(call.recording_url), apiKey);
+    const prompt = `A pay-per-call call was routed from a publisher to a buyer (${call.buyer || 'buyer'}, campaign "${call.offer || '?'}").
+The buyer pays only if the call lasts ${call.billable_duration}s. This call lasted ${call.answered_duration || call.total_duration}s, just past that buffer, and was ended by the ${call.ended_by === 'callee' ? 'buyer side' : call.ended_by === 'caller' ? 'caller' : 'unknown party'}.
+These calls often get disputed. Read the transcript and explain why it ended when it did. Focus on the last 30 seconds.
+
+Return JSON only:
+{
+  "reason": "short label, max 8 words, e.g. 'Caller only wanted a price quote', 'Agent disqualified: renter', 'Caller hung up during hold', 'Wrong service, wanted plumbing'",
+  "what_happened": "1-2 plain sentences: what the caller wanted, what the agent said or did, and how the call ended",
+  "caller_intent": "real | weak | none (none = not a real customer, wrong number, robocall, prank, or no need for the service)",
+  "dispute_risk": "low | medium | high (how likely the buyer returns or disputes this call)"
+}
+
+--- CALL TRANSCRIPT (timestamped, speaker-labeled) ---
+${tx.dialogue}`;
+    const out = await this.chatJson(process.env.NC_QA_MODEL || 'gpt-4o-mini', prompt, apiKey);
+    return {
+      reason: String(out.reason || 'Unclear').slice(0, 120),
+      what_happened: String(out.what_happened || '').slice(0, 600),
+      caller_intent: String(out.caller_intent || 'unknown'),
+      dispute_risk: String(out.dispute_risk || 'unknown'),
+    };
+  }
+
   /** Real back-and-forth: 2+ speakers trading turns with meaningful speech. */
   private hasConversationEvidence(m: TranscriptMetrics): boolean {
     if (m.diarized) return m.speakers >= 2 && m.turns >= 4 && m.speechSeconds >= 20;
