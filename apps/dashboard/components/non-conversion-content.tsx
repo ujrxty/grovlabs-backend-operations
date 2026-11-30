@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback, Fragment } from 'react'
+import { playableRecordingUrl } from '@/lib/recording'
 import { PageHeader } from '@/components/layouts/page-header'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -434,7 +435,7 @@ export function NonConversionContent() {
                       </TableCell>
                       <TableCell className="text-center">
                         {r.recording_url ? (
-                          <a href={r.recording_url} target="_blank" rel="noopener noreferrer" title="Listen to recording">
+                          <a href={playableRecordingUrl(r.recording_url)} target="_blank" rel="noopener noreferrer" title="Listen to recording">
                             <Button variant="ghost" size="icon-sm" className="text-primary"><PlayCircle className="h-4 w-4" /></Button>
                           </a>
                         ) : <span className="text-xs text-muted-foreground">—</span>}
@@ -519,10 +520,10 @@ export function NonConversionContent() {
                 <div className="border-t pt-3">
                   <p className="text-xs text-muted-foreground mb-2">Recording</p>
                   <div className="flex items-center gap-3">
-                    <audio controls preload="none" src={detail.recording_url} className="flex-1 h-9">
+                    <audio controls preload="none" src={playableRecordingUrl(detail.recording_url)} className="flex-1 h-9">
                       Your browser does not support audio playback.
                     </audio>
-                    <a href={detail.recording_url} target="_blank" rel="noopener noreferrer">
+                    <a href={playableRecordingUrl(detail.recording_url)} target="_blank" rel="noopener noreferrer">
                       <Button variant="outline" size="sm" className="gap-1.5 shrink-0"><ExternalLink className="h-3.5 w-3.5" /> Open</Button>
                     </a>
                   </div>

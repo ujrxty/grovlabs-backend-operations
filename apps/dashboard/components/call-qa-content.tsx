@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
+import { playableRecordingUrl } from '@/lib/recording'
 import { PageHeader } from '@/components/layouts/page-header'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -253,7 +254,7 @@ export function CallQAContent() {
                     </TableCell>
                     <TableCell>
                       {call?.recording_url ? (
-                        <a href={call.recording_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                        <a href={playableRecordingUrl(call.recording_url)} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
                           <ExternalLink className="h-4 w-4" />
                         </a>
                       ) : <span className="text-xs text-muted-foreground">—</span>}
@@ -355,7 +356,7 @@ export function CallQAContent() {
 
               {viewCall?.recording_url && (
                 <div className="border-t pt-4">
-                  <a href={viewCall.recording_url} target="_blank" rel="noopener noreferrer">
+                  <a href={playableRecordingUrl(viewCall.recording_url)} target="_blank" rel="noopener noreferrer">
                     <Button variant="outline" size="sm" className="gap-2">
                       <ExternalLink className="h-4 w-4" /> Open Recording
                     </Button>

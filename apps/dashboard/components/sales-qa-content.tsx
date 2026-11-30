@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback, Fragment } from 'react'
+import { playableRecordingUrl } from '@/lib/recording'
 import { PageHeader } from '@/components/layouts/page-header'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -433,7 +434,7 @@ function VendorCalls({ loading, calls }: { loading: boolean; calls: SalesQaCall[
             <span className="text-xs text-muted-foreground">· {c.review_date}</span>
             {typeof c.revenue === 'number' && <span className="text-xs text-emerald-600 font-medium">· {money(c.revenue)}</span>}
             {c.recording_url && (
-              <a href={c.recording_url} target="_blank" rel="noopener noreferrer" className="ml-auto" title="Listen to recording">
+              <a href={playableRecordingUrl(c.recording_url)} target="_blank" rel="noopener noreferrer" className="ml-auto" title="Listen to recording">
                 <Button variant="ghost" size="icon-sm" className="text-primary"><PlayCircle className="h-4 w-4" /></Button>
               </a>
             )}

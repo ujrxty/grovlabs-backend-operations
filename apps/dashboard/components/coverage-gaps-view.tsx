@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback, useMemo } from 'react'
+import { playableRecordingUrl } from '@/lib/recording'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -324,7 +325,7 @@ export function CoverageGapsView({ dateFrom, dateTo }: { dateFrom: string; dateT
                       <TableCell className="text-xs whitespace-nowrap">{call.review_date}</TableCell>
                       <TableCell className="text-center">
                         {call.recording_url ? (
-                          <a href={call.recording_url} target="_blank" rel="noopener noreferrer" title="Listen to recording">
+                          <a href={playableRecordingUrl(call.recording_url)} target="_blank" rel="noopener noreferrer" title="Listen to recording">
                             <Button variant="ghost" size="icon-sm" className="text-primary"><PlayCircle className="h-4 w-4" /></Button>
                           </a>
                         ) : <span className="text-xs text-muted-foreground">—</span>}
