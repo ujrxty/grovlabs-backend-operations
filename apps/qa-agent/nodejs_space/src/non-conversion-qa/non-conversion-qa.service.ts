@@ -10,6 +10,10 @@ import { transcribeDetailed, TranscriptMetrics } from '../transcription/detailed
 /** Verdicts that claim no live agent ever engaged — the ones that were firing falsely. */
 const NO_AGENT_REASONS = new Set(['ivr_no_live_agent', 'dead_air_no_agent', 'excessive_hold_dropped']);
 
+const BUYER_REASONS = new Set(['dead_air_no_agent', 'no_carrier_available', 'buyer_rejected_out_of_area', 'buyer_rejected_live', 'buyer_hung_up', 'excessive_hold_dropped', 'ivr_no_live_agent']);
+const VENDOR_REASONS = new Set(['caller_hung_up_early', 'caller_not_interested', 'caller_not_qualified', 'bad_caller_audio', 'duplicate_repeat_caller', 'spam_invalid']);
+const NEUTRAL_REASONS = new Set(['successful_interaction', 'appointment_booked', 'short_no_billable_duration']);
+
 export type FaultSide = 'buyer' | 'vendor' | 'external' | 'neutral';
 
 export interface CallReview {
@@ -122,6 +126,8 @@ export class NonConversionQaService {
     const numberCalled = call.number_called || null;
     const status = call.status || null;
     const disposition = call.disposition_name || null;
+    // CallGrid reports who ended the call: "caller" = the consumer, "callee" = the buyer's side.
+    const endedBy = String(call.ended_by || '').toLowerCase();
 
     const apiKey = this.config.get<string>('OPENAI_API_KEY', '');
     const recordingUrl = call.recording_url as string;
@@ -142,6 +148,7 @@ export class NonConversionQaService {
       status,
       disposition,
       callerState,
+      endedBy,
       metrics: m,
     };
 
@@ -174,7 +181,8 @@ export class NonConversionQaService {
     }
     parsed._guard = guard;
 
-    const faultSide = this.normalizeFault(parsed.fault_side);
+    this.applyCallerFacts(parsed, endedBy);
+    const faultSide = this.faultForReason(parsed.outcome_reason, parsed.fault_side);
 
     // TrackDrive API returns numeric id, but also has uuid field
     const callId = call.id || call.uuid || call.call_id;
@@ -287,6 +295,36 @@ ${dialogue}`,
     ).then((r) => ({ live_agent_spoke: r.live_agent_spoke === true, evidence: r.evidence ?? null }));
   }
 
+  /**
+   * Make the verdict agree with the caller facts. A caller who isn't a real customer, or wants a
+   * service this campaign doesn't cover, is the publisher's problem even if the buyer ended the call.
+   * A real, matching customer the buyer turned away or hung up on is the buyer's problem.
+   */
+  private applyCallerFacts(parsed: any, endedBy: string): void {
+    const r = String(parsed.outcome_reason || '');
+    const customer = parsed.caller_is_customer;
+    const matches = parsed.need_matches_campaign;
+    const notQualified = customer === false || matches === false;
+    const qualified = customer === true && matches === true;
+    const wasRejection = ['buyer_rejected_live', 'buyer_hung_up', 'buyer_rejected_out_of_area'].includes(r);
+    if (notQualified && wasRejection) {
+      parsed._fact_override = `${r} -> caller_not_qualified`;
+      parsed.outcome_reason = 'caller_not_qualified';
+    } else if (qualified && ['caller_not_qualified', 'caller_not_interested'].includes(r) && endedBy === 'callee') {
+      parsed._fact_override = `${r} -> buyer_rejected_live`;
+      parsed.outcome_reason = 'buyer_rejected_live';
+    }
+  }
+
+  /** Fault follows the reason, so a "buyer_hung_up" can never be filed as a publisher fault (and vice versa). */
+  private faultForReason(reason: any, modelFault: any): FaultSide {
+    const r = String(reason || '');
+    if (BUYER_REASONS.has(r)) return 'buyer';
+    if (VENDOR_REASONS.has(r)) return 'vendor';
+    if (NEUTRAL_REASONS.has(r)) return 'neutral';
+    return this.normalizeFault(modelFault); // other, language_barrier: keep the model's call
+  }
+
   private normalizeFault(v: any): FaultSide {
     const s = String(v || '').toLowerCase();
     if (s.includes('buyer')) return 'buyer';
@@ -305,6 +343,7 @@ ${dialogue}`,
     status: string | null;
     disposition: string | null;
     callerState: string | null;
+    endedBy?: string;
     metrics: TranscriptMetrics;
   }): string {
     const m = ctx.metrics;
@@ -324,7 +363,7 @@ BECAUSE THE BUYER BID ON THIS CALL BEFORE RECEIVING IT, any failure that happens
 THIS CALL DID NOT CONVERT. Listen to the recording and determine what happened and WHO is at fault.
 
 FAULT ATTRIBUTION RULES:
-- fault_side = "buyer"  -> The buyer received the call (they bid and won) but then FAILED it. Examples: dead air / no agent ever spoke, an IVR/recording saying "no carriers available" or "try again later", the buyer's rep rejected the caller live (e.g. "we don't service your area / zip") even though they bid knowing the caller's location, the buyer put the caller on endless hold until they dropped, the buyer hung up, or the buyer's line just rang with no answer.
+- fault_side = "buyer"  -> The buyer received the call (they bid and won) but then FAILED it. Examples: dead air / no agent ever spoke, an IVR/recording saying "no carriers available" or "try again later", the buyer's rep rejected the caller live (e.g. "we don't service your area / zip") even though they bid knowing the caller's location, the buyer put the caller on endless hold until they dropped, the buyer hung up on a qualified caller, or the buyer's line just rang with no answer.
 - fault_side = "vendor" -> The problem is the LEAD QUALITY the vendor sent. Examples: the caller hung up almost immediately before any real interaction, the caller is clearly not interested or not qualified or has the wrong intent, bad CALLER-side audio/no one really there, obvious spam/robocall/invalid, a duplicate/repeat caller, or the caller says they never requested this.
 - fault_side = "external" -> Neither party is clearly at fault (network/carrier glitch, genuinely ambiguous, caller just wanted info and politely ended).
 - fault_side = "neutral" -> Legitimate non-conversion with no negligence and no clear improvement (e.g., a short genuine call that simply did not reach billable duration).
@@ -352,9 +391,25 @@ CALL METADATA (for your reference, verify against the transcript):
 
 TRANSCRIPT FACTS (computed from the audio, reliable):
 ${facts}
+- WHO ENDED THE CALL (from the phone system, reliable): ${ctx.endedBy === 'callee' ? 'the BUYER side hung up' : ctx.endedBy === 'caller' ? 'the CALLER (consumer) hung up' : ctx.endedBy ? `ended by ${ctx.endedBy}` : 'unknown, judge from the transcript'}
 
-Respond with RAW JSON ONLY (no markdown, no code blocks) in this exact shape:
+WHO IS WHO IN THE TRANSCRIPT:
+- Speaker labels (A, B, C) are arbitrary. Recorded messages like "this call may be recorded", "please hold while we connect you" and IVR menus come from the routing/buyer side, NOT the caller.
+- The BUYER's agent is the one who greets with a company name, asks qualifying questions, quotes prices or books appointments. The CALLER is the consumer who dialed in and describes their need.
+- Never treat the buyer's agent as the caller or the other way round. Use the hang-up fact above: if the buyer side hung up, "caller_hung_up_early" is wrong; if the caller hung up, "buyer_hung_up" is wrong.
+
+DECIDING BUYER vs VENDOR (publisher) FAULT:
+- Ask: was this a real, qualified consumer for this campaign who wanted the service?
+  - YES, and the buyer side failed them (no agent, IVR dead end, long hold, rejected them, hung up on them) -> buyer fault.
+  - NO (not interested, not the decision maker, wrong service, doesn't qualify e.g. renter for a homeowner offer, junk/spam, no one on the line, hung up before anyone answered) -> vendor fault, even if the buyer's agent is the one who ended the call.
+- If the buyer's agent ended the call BECAUSE the caller was unqualified or wrong intent, use caller_not_qualified / caller_not_interested (vendor), not buyer_rejected_live or buyer_hung_up.
+- buyer_rejected_live means a QUALIFIED caller was turned away by the buyer.
+
+Respond with RAW JSON ONLY (no markdown, no code blocks) in this exact shape. Fill the three caller facts FIRST, from what the caller actually says:
 {
+  "caller_need": "<what the caller says they want, in a few words, or 'nothing said'>",
+  "caller_is_customer": <true if the caller is a consumer wanting to buy/book the service for their home/vehicle/policy; false if they are a job seeker, a salesperson/vendor, an existing customer only calling about a past job, a wrong number, spam/robocall, or no one is on the line; null if they never got to say>,
+  "need_matches_campaign": <true if what the caller wants is something the campaign "${ctx.campaignName || 'Unknown'}" covers, read broadly (HVAC = any heating or air conditioning repair, install, replacement or service; Roofing = any roof repair/replacement/inspection; Pest = any pest/rodent/termite control; Plumbing = any plumbing or drain issue; insurance = a quote or policy for that line); false if they want a different service; null if they never said>,
   "outcome_reason": "<short snake_case reason, one of: successful_interaction, appointment_booked, dead_air_no_agent, no_carrier_available, buyer_rejected_out_of_area, buyer_rejected_live, buyer_hung_up, excessive_hold_dropped, ivr_no_live_agent, caller_hung_up_early, caller_not_interested, caller_not_qualified, bad_caller_audio, language_barrier, duplicate_repeat_caller, spam_invalid, short_no_billable_duration, other>",
   "fault_side": "<buyer|vendor|external|neutral>",
   "what_happened": "<2-3 sentence plain-English description of what actually occurred on the call>",

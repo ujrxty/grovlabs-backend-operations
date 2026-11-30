@@ -381,11 +381,13 @@ export class WebhooksController {
 
       // Send Discord alert for buyer/vendor faults
       if (review.fault_side === 'buyer' || review.fault_side === 'vendor') {
+        // "vendor" is the publisher who sent the call; say so in alerts.
+        const faultLabel = review.fault_side === 'vendor' ? 'PUBLISHER' : 'BUYER';
         const settings = await this.prisma.scheduler_settings.findUnique({ where: { id: 'singleton' } });
         if (settings?.discord_enabled && settings?.discord_webhook_url) {
           const color = review.fault_side === 'buyer' ? 0xdc2626 : 0xf59e0b;
           const embed = {
-            title: `QA Alert: ${review.fault_side.toUpperCase()} Fault`,
+            title: `QA Alert: ${faultLabel} Fault`,
             color,
             fields: [
               { name: 'Caller', value: fmtPhone(review.caller_number), inline: true },
@@ -410,7 +412,7 @@ export class WebhooksController {
 
         // Also send ntfy alert
         await this.ntfy.sendNotification({
-          title: `QA: ${review.fault_side.toUpperCase()} fault - ${review.campaign_name || 'Unknown'}`,
+          title: `QA: ${faultLabel} fault - ${review.campaign_name || 'Unknown'}`,
           message: `${fmtPhone(review.caller_number)} | ${review.vendor_name || '?'} -> ${review.buyer_name || '?'}\n${review.outcome_reason.replace(/_/g, ' ')}\n${review.what_happened?.slice(0, 200) || ''}`,
           priority: 'high',
           tags: ['warning'],
