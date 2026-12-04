@@ -9,6 +9,7 @@ export const OUTCOME_REASON_LABELS: Record<string, string> = {
   excessive_hold_dropped: 'Excessive hold / dropped',
   ivr_no_live_agent: 'IVR — no live agent',
   caller_hung_up_early: 'Caller hung up early',
+  caller_unresponsive_ivr: "Caller didn't respond to buyer IVR",
   caller_not_interested: 'Caller not interested',
   caller_not_qualified: 'Caller not qualified',
   bad_caller_audio: 'Bad caller audio',

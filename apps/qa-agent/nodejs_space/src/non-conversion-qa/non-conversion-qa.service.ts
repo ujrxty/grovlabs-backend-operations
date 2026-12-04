@@ -11,7 +11,7 @@ import { transcribeDetailed, TranscriptMetrics } from '../transcription/detailed
 const NO_AGENT_REASONS = new Set(['ivr_no_live_agent', 'dead_air_no_agent', 'excessive_hold_dropped']);
 
 const BUYER_REASONS = new Set(['dead_air_no_agent', 'no_carrier_available', 'buyer_rejected_out_of_area', 'buyer_rejected_live', 'buyer_hung_up', 'excessive_hold_dropped', 'ivr_no_live_agent']);
-const VENDOR_REASONS = new Set(['caller_hung_up_early', 'caller_not_interested', 'caller_not_qualified', 'bad_caller_audio', 'duplicate_repeat_caller', 'spam_invalid']);
+const VENDOR_REASONS = new Set(['caller_hung_up_early', 'caller_unresponsive_ivr', 'caller_not_interested', 'caller_not_qualified', 'bad_caller_audio', 'duplicate_repeat_caller', 'spam_invalid']);
 const NEUTRAL_REASONS = new Set(['successful_interaction', 'appointment_booked', 'short_no_billable_duration']);
 
 export type FaultSide = 'buyer' | 'vendor' | 'external' | 'neutral';
@@ -378,6 +378,10 @@ CRITICAL - SUCCESSFUL CALLS THAT DIDN'T TECHNICALLY CONVERT:
 - If an appointment was scheduled, information was collected, or the caller got what they needed, mark as "neutral" with outcome_reason "successful_interaction" or "appointment_booked".
 - Long calls (>2 minutes) with back-and-forth dialogue between agent and caller are almost always successful interactions, NOT failures.
 - "ivr_no_live_agent" means ONLY IVR/hold music with NO human agent ever speaking. If you see agent names or real conversation, a live agent DID speak.
+- BUYER IVR / AI SCREENING IS NORMAL, NOT A FAILURE. Many buyers answer with an IVR or AI voice that asks a qualifying question ("Are you calling to get a quote today?") or asks for consent ("press 1 to be connected to an agent"). This is a legitimate step the CALLER must complete.
+  - If the buyer's IVR/AI asked the caller something and the caller stayed silent, didn't answer, was talking to someone else / distracted, or never pressed the key it asked for, and the call then ended, that is NOT buyer fault. Use outcome_reason "caller_unresponsive_ivr" with fault_side "vendor".
+  - It's only "ivr_no_live_agent" (buyer fault) when the caller DID complete the IVR step (answered the question, pressed the key, gave their zip) and the buyer still never put a live human on, or the IVR just looped / held with no question for the caller to answer.
+  - Check the transcript carefully for caller speech after each prompt. Silence after "are you calling for a quote?" or "I didn't hear you" from the IVR means the caller did not respond.
 - Do NOT mark a call as "buyer fault" if the buyer's agent actually answered and had a substantive conversation.
 - Use the TRANSCRIPT FACTS below. Many speaker turn changes and lots of speech mean people were TALKING, which is not hold, dead air or IVR-only. A caller answering IVR prompts (zip code, "yes") is still IVR-only; a rep asking questions and reacting to answers is a live agent.
 - "excessive_hold_dropped" requires the transcript to actually show a long stretch of hold message/music near the END of the call with the caller dropping during it.
@@ -410,7 +414,7 @@ Respond with RAW JSON ONLY (no markdown, no code blocks) in this exact shape. Fi
   "caller_need": "<what the caller says they want, in a few words, or 'nothing said'>",
   "caller_is_customer": <true if the caller is a consumer wanting to buy/book the service for their home/vehicle/policy; false if they are a job seeker, a salesperson/vendor, an existing customer only calling about a past job, a wrong number, spam/robocall, or no one is on the line; null if they never got to say>,
   "need_matches_campaign": <true if what the caller wants is something the campaign "${ctx.campaignName || 'Unknown'}" covers, read broadly (HVAC = any heating or air conditioning repair, install, replacement or service; Roofing = any roof repair/replacement/inspection; Pest = any pest/rodent/termite control; Plumbing = any plumbing or drain issue; insurance = a quote or policy for that line); false if they want a different service; null if they never said>,
-  "outcome_reason": "<short snake_case reason, one of: successful_interaction, appointment_booked, dead_air_no_agent, no_carrier_available, buyer_rejected_out_of_area, buyer_rejected_live, buyer_hung_up, excessive_hold_dropped, ivr_no_live_agent, caller_hung_up_early, caller_not_interested, caller_not_qualified, bad_caller_audio, language_barrier, duplicate_repeat_caller, spam_invalid, short_no_billable_duration, other>",
+  "outcome_reason": "<short snake_case reason, one of: successful_interaction, appointment_booked, dead_air_no_agent, no_carrier_available, buyer_rejected_out_of_area, buyer_rejected_live, buyer_hung_up, excessive_hold_dropped, ivr_no_live_agent, caller_hung_up_early, caller_unresponsive_ivr, caller_not_interested, caller_not_qualified, bad_caller_audio, language_barrier, duplicate_repeat_caller, spam_invalid, short_no_billable_duration, other>",
   "fault_side": "<buyer|vendor|external|neutral>",
   "what_happened": "<2-3 sentence plain-English description of what actually occurred on the call>",
   "fix_suggestion": "<one concrete, specific suggestion for the at-fault party to prevent this; if neutral/external, give a brief note>"
